@@ -15,13 +15,7 @@ def write_single_csv(df, output_dir: str) -> None:
     )
 
 
-def main() -> None:
-    spark = (
-        SparkSession.builder
-        .appName("OnlineRetailII-MarketBasket-FPGrowth")
-        .getOrCreate()
-    )
-
+def _run(spark: SparkSession) -> None:
     input_path = os.getenv("INPUT_CLEAN_PATH", "data/processed/online_retail_II_cleaned")
     rules_out_path = os.getenv("OUTPUT_FPGROWTH_RULES_PATH", "data/processed/fpm/association_rules")
     freq_out_path = os.getenv("OUTPUT_FPGROWTH_FREQ_PATH", "data/processed/fpm/frequent_itemsets")
@@ -114,7 +108,18 @@ def main() -> None:
 
     df.unpersist()
     baskets_df.unpersist()
-    spark.stop()
+
+
+def main() -> None:
+    spark = (
+        SparkSession.builder
+        .appName("OnlineRetailII-MarketBasket-FPGrowth")
+        .getOrCreate()
+    )
+    try:
+        _run(spark)
+    finally:
+        spark.stop()
 
 
 if __name__ == "__main__":

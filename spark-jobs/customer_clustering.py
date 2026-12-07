@@ -18,13 +18,7 @@ def write_single_csv(df, output_dir: str) -> None:
     )
 
 
-def main() -> None:
-    spark = (
-        SparkSession.builder
-        .appName("OnlineRetailII-CustomerClustering-LogScaled")
-        .getOrCreate()
-    )
-
+def _run(spark: SparkSession) -> None:
     input_path = os.getenv("INPUT_CLEAN_PATH", "data/processed/online_retail_II_cleaned")
     features_out_path = os.getenv("OUTPUT_CUSTOMER_FEATURES_PATH", "data/processed/customer_features")
     eval_out_path = os.getenv("OUTPUT_KMEANS_EVAL_PATH", "data/processed/clustering/k_selection_metrics")
@@ -189,7 +183,18 @@ def main() -> None:
 
     df.unpersist()
     customer_features.unpersist()
-    spark.stop()
+
+
+def main() -> None:
+    spark = (
+        SparkSession.builder
+        .appName("OnlineRetailII-CustomerClustering-LogScaled")
+        .getOrCreate()
+    )
+    try:
+        _run(spark)
+    finally:
+        spark.stop()
 
 
 if __name__ == "__main__":
