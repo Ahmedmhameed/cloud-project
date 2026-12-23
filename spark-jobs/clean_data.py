@@ -16,6 +16,10 @@ def main() -> None:
     df = spark.read.parquet(input_path)
     total_before = df.count()
 
+    if total_before == 0:
+        spark.stop()
+        raise ValueError("The loaded dataset is empty.")
+
     # 1. حساب عدد القيم الناقصة والشاذة قبل التنظيف في تمريرة واحدة (Single Pass)
     stats = df.agg(
         F.sum(F.when(F.col("Customer ID").isNull(), 1).otherwise(0)).alias("missing_customer_id"),
@@ -58,6 +62,10 @@ def main() -> None:
     )
 
     total_after = df_clean.count()
+
+    if total_after == 0:
+        spark.stop()
+        raise ValueError("No valid rows remain after cleaning.")
     removed_rows = total_before - total_after
 
     print("\n=== ملخص ما بعد التنظيف ===")

@@ -8,6 +8,7 @@ class AnalyticsJob extends Model
 {
 
     protected $fillable = [
+        'dataset_id',
         'task_type',
         'dataset_path',
         'params',
@@ -16,6 +17,7 @@ class AnalyticsJob extends Model
         'error_message',
         'started_at',
         'finished_at',
+        
     ];
 
     protected function casts(): array

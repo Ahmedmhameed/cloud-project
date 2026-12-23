@@ -3,12 +3,31 @@
 namespace App\Http\Controllers;
 
 use App\Models\AnalyticsJob;
+use Illuminate\Support\Facades\Storage;
+use App\Jobs\RunSparkTask;
+use App\Models\Dataset;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class AnalyticsJobController extends Controller
 {
     private const MAX_ROWS = 200;
 
     private const COLUMN_LABELS = [
+                'recency_days' => 'عدد الأيام منذ آخر عملية شراء',
+        'actual_class' => 'التصنيف الفعلي',
+        'predicted_class' => 'التصنيف المتوقع',
+        'return_probability' => 'احتمالية العودة للشراء',
+                'metric' => 'المؤشر',
+        'value' => 'القيمة',
+        'invoice_count' => 'عدد الفواتير',
+        'total_quantity' => 'إجمالي الكميات',
+        'avg_price' => 'متوسط السعر',
+        'total_spend' => 'الإنفاق السابق',
+        'distinct_products' => 'عدد المنتجات المختلفة',
+        'actual_spend' => 'الإنفاق الفعلي',
+        'predicted_spend' => 'الإنفاق المتوقع',
+        'absolute_error' => 'الخطأ المطلق',
         'k' => 'عدد العناقيد',
         'wssse' => 'مجموع مربعات المسافات داخل العناقيد',
         'silhouette' => 'معامل التماسك (Silhouette)',
@@ -33,13 +52,42 @@ class AnalyticsJobController extends Controller
     ];
 
     private const OUTPUTS = [
+                'classification' => [
+            [
+                'key' => 'metrics',
+                'title' => 'مؤشرات تقييم نموذج التصنيف',
+                'path' => 'metrics',
+            ],
+            [
+                'key' => 'predictions',
+                'title' => 'توقعات عودة العملاء للشراء',
+                'path' => 'predictions',
+            ],
+            [
+                'key' => 'confusion',
+                'title' => 'مصفوفة الالتباس - Confusion Matrix',
+                'path' => 'confusion_matrix',
+            ],
+        ],
+                'regression' => [
+            [
+                'key' => 'metrics',
+                'title' => 'مؤشرات تقييم نموذج التنبؤ',
+                'path' => 'metrics',
+            ],
+            [
+                'key' => 'predictions',
+                'title' => 'توقعات إنفاق العملاء',
+                'path' => 'predictions',
+            ],
+        ],
         'clustering' => [
-            ['key' => 'metrics', 'title' => 'مؤشرات اختيار عدد العناقيد', 'path' => 'data/processed/clustering/k_selection_metrics'],
-            ['key' => 'summary', 'title' => 'ملخص عناقيد العملاء', 'path' => 'data/processed/clustering/customers_clustered_summary'],
+            ['key' => 'metrics', 'title' => 'مؤشرات اختيار عدد العناقيد', 'path' => 'k_selection_metrics'],
+            ['key' => 'summary', 'title' => 'ملخص عناقيد العملاء', 'path' => 'customers_clustered_summary'],
         ],
         'fpgrowth' => [
-            ['key' => 'rules', 'title' => 'قواعد الارتباط', 'path' => 'data/processed/fpm/association_rules'],
-            ['key' => 'itemsets', 'title' => 'مجموعات المنتجات المتكررة', 'path' => 'data/processed/fpm/frequent_itemsets'],
+            ['key' => 'rules', 'title' => 'قواعد الارتباط', 'path' => 'association_rules'],
+            ['key' => 'itemsets', 'title' => 'مجموعات المنتجات المتكررة', 'path' => 'frequent_itemsets'],
         ],
     ];
 
@@ -54,8 +102,10 @@ class AnalyticsJobController extends Controller
         }
 
         $outputs = self::OUTPUTS[$job->task_type] ?? [];
-        $tables = array_map(function (array $output) {
-            $table = $this->readOutputTable($output);
+        $tables = array_map(function (array $output) use ($job) {
+    $output['path'] = 'processed/jobs/'.$job->id.'/'.$output['path'];
+
+    $table = $this->readOutputTable($output);
 
             if (isset($table['rows']) && $output['key'] === 'metrics') {
                 $table['selectedRowIndex'] = $this->selectedKRow($table['originalHeaders'], $table['rows']);
@@ -89,16 +139,21 @@ class AnalyticsJobController extends Controller
 
     private function readOutputTable(array $output): array
     {
-        $directory = base_path('../'.$output['path']);
+        $disk = Storage::disk('s3');
+$directory = $output['path'];
 
-        if (! is_file($directory.'/_SUCCESS')) {
+if (! $disk->exists($directory.'/_SUCCESS')) {
             return [
                 'title' => $output['title'],
                 'message' => 'النتائج غير متاحة: لا توجد علامة _SUCCESS في مجلد المخرجات. ربما لم تُنشأ هذه النتائج أو لم يكتمل توليدها.',
             ];
         }
 
-        $files = glob($directory.'/part-*.csv');
+       $files = array_values(array_filter(
+    $disk->files($directory),
+    fn ($file) => str_starts_with(basename($file), 'part-')
+        && str_ends_with($file, '.csv')
+));
 
         if ($files === false || $files === []) {
             return [
@@ -107,9 +162,9 @@ class AnalyticsJobController extends Controller
             ];
         }
 
-        $handle = fopen($files[0], 'r');
+        $handle = $disk->readStream($files[0]);
 
-        if ($handle === false) {
+if (! is_resource($handle)) {
             return [
                 'title' => $output['title'],
                 'message' => 'النتائج غير متاحة: تعذر فتح ملف CSV.',
@@ -224,4 +279,72 @@ class AnalyticsJobController extends Controller
 
         return $value;
     }
+    public function store(Request $request, Dataset $dataset)
+{
+    $validated = $request->validate([
+        'task_type' => 'required|in:clustering,fpgrowth,regression,classification',
+        'min_support' => 'nullable|numeric|gt:0|max:1',
+        'min_confidence' => 'nullable|numeric|gt:0|max:1',
+        'max_basket_size' => 'nullable|integer|min:2|max:500',
+    ]);
+
+    if ($dataset->status !== 'ready' || ! $dataset->cleaned_s3_key) {
+        return back()->withErrors([
+            'dataset' => 'يجب معالجة البيانات قبل تشغيل التحليل.',
+        ]);
+    }
+
+    if (! Storage::disk('s3')->exists(
+        $dataset->cleaned_s3_key.'/_SUCCESS'
+    )) {
+        return back()->withErrors([
+            'dataset' => 'البيانات النظيفة غير متاحة على S3.',
+        ]);
+    }
+
+    $bucket = config('filesystems.disks.s3.bucket');
+
+    $inputPath = 's3a://'.$bucket.'/'.$dataset->cleaned_s3_key;
+
+    $params = [];
+
+    if ($validated['task_type'] === 'fpgrowth') {
+        $params = [
+            'min_support' =>
+                $validated['min_support'] ?? 0.015,
+
+            'min_confidence' =>
+                $validated['min_confidence'] ?? 0.35,
+
+            'max_basket_size' =>
+                $validated['max_basket_size'] ?? 50,
+        ];
+    }
+
+    $job = DB::transaction(function () use (
+        $dataset,
+        $validated,
+        $inputPath,
+        $params
+    ) {
+        $job = AnalyticsJob::create([
+            'dataset_id' => $dataset->id,
+            'task_type' => $validated['task_type'],
+            'dataset_path' => $inputPath,
+            'params' => $params,
+            'status' => 'queued',
+        ]);
+
+        RunSparkTask::dispatch($job);
+
+        return $job;
+    });
+
+    return redirect()
+        ->route('datasets.index')
+        ->with(
+            'success',
+            'تم إرسال مهمة التحليل رقم '.$job->id.' بنجاح.'
+        );
+}
 }

@@ -52,6 +52,22 @@ def _run(spark: SparkSession) -> None:
     total_customers = customer_features.count()
     excluded_customers_count = clean_distinct_customers - total_customers
 
+    distinct_feature_profiles = customer_features.select(
+        "invoice_count",
+        "total_quantity",
+        "avg_price",
+        "total_spend",
+        "distinct_products",
+    ).distinct().count()
+
+    max_k = min(8, total_customers - 1, distinct_feature_profiles)
+
+    if max_k < 2:
+        raise ValueError(
+            "Not enough distinct customer profiles for K-Means clustering."
+        )
+
+    print(f"Maximum allowed k: {max_k}")
     print(f"=== إجمالي العملاء المتميزين في البيانات النظيفة: {clean_distinct_customers:,} ===")
     print(f"=== إجمالي العملاء الداخلين في التجميع: {total_customers:,} ===")
     print(f"=== excluded_customers_count: {excluded_customers_count} ===")
@@ -97,7 +113,7 @@ def _run(spark: SparkSession) -> None:
     eval_records = []
     models_by_k = {}
 
-    for k in range(2, 9):
+    for k in range(2, max_k + 1):
         kmeans = KMeans(
             featuresCol="scaled_features",
             predictionCol="cluster",
@@ -110,13 +126,17 @@ def _run(spark: SparkSession) -> None:
         kmeans_model = fitted_pipeline.stages[-1]
         predictions = fitted_pipeline.transform(customer_features)
 
-        wssse = float(kmeans_model.summary.trainingCost)
-        silhouette = float(evaluator.evaluate(predictions))
-
         cluster_counts = [
             int(row["cnt"])
             for row in predictions.groupBy("cluster").agg(F.count("*").alias("cnt")).collect()
         ]
+
+        if len(cluster_counts) != k:
+            print(f"Skipping k={k}: insufficient distinct clusters.")
+            continue
+
+        wssse = float(kmeans_model.summary.trainingCost)
+        silhouette = float(evaluator.evaluate(predictions))
         min_cluster_size = min(cluster_counts) if cluster_counts else 0
         min_cluster_pct = round((min_cluster_size / total_customers) * 100.0, 2) if total_customers else 0.0
 
@@ -129,12 +149,15 @@ def _run(spark: SparkSession) -> None:
             f"MinCluster={min_cluster_size} ({min_cluster_pct}%)"
         )
 
+    if not eval_records:
+        raise ValueError("No valid K-Means clustering results were generated.")
+
     eval_df = spark.createDataFrame(
         eval_records,
         ["k", "wssse", "silhouette", "min_cluster_size", "min_cluster_pct"],
     ).orderBy("k")
 
-    print("\n=== جدول مقارنة قيم k (من 2 إلى 8) ===")
+    print(f"\n=== جدول مقارنة قيم k (من 2 إلى {max_k}) ===")
     eval_df.show(truncate=False)
     write_single_csv(eval_df, eval_out_path)
 

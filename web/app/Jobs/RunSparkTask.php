@@ -6,6 +6,7 @@ use App\Models\AnalyticsJob;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Facades\Storage;
 use Throwable;
 
 class RunSparkTask implements ShouldQueue
@@ -31,25 +32,31 @@ class RunSparkTask implements ShouldQueue
         try {
             [$script, $outputPath, $environment, $successPaths] = $this->taskConfiguration();
 
-            foreach ($successPaths as $successPath) {
-                $successMarker = base_path('../'.$successPath.'/_SUCCESS');
+          foreach ($successPaths as $successPath) {
+    $successMarker = ltrim(parse_url($successPath, PHP_URL_PATH), '/').'/_SUCCESS';
 
-                if (is_file($successMarker) && ! unlink($successMarker)) {
-                    throw new \RuntimeException('Unable to clear old Spark success marker: '.$successPath);
-                }
-            }
+    if (Storage::disk('s3')->exists($successMarker)) {
+        throw new \RuntimeException('Spark output already exists: '.$successPath);
+    }
+}
 
             $result = Process::env($environment)
                 ->path(base_path('..'))
                 ->timeout(900)
                 ->run([
-                    'spark-submit',
+                    '/opt/spark/bin/spark-submit',
+                    '--master', 'spark://172.31.40.183:7077',
+                    '--deploy-mode', 'client',
+                    '--driver-memory', '1g',
+                    '--executor-memory', '1g',
+                    '--total-executor-cores', '2',
                     base_path('../spark-jobs/'.$script),
                 ]);
+if ($result->successful()) {
+    foreach ($successPaths as $successPath) {
+        $successMarker = ltrim(parse_url($successPath, PHP_URL_PATH), '/').'/_SUCCESS';
 
-            if ($result->successful()) {
-                foreach ($successPaths as $successPath) {
-                    if (! is_file(base_path('../'.$successPath.'/_SUCCESS'))) {
+        if (! Storage::disk('s3')->exists($successMarker)) {
                         $this->markFailed('Spark output is incomplete; missing _SUCCESS in '.$successPath);
 
                         return;
@@ -76,22 +83,25 @@ class RunSparkTask implements ShouldQueue
     {
         $inputPath = $this->analyticsJob->dataset_path;
         $params = $this->analyticsJob->params ?? [];
+        $bucket = config('filesystems.disks.s3.bucket');
+
+$jobPath = 's3a://'.$bucket.'/processed/jobs/'.$this->analyticsJob->id;
 
         if ($this->analyticsJob->task_type === 'clustering') {
-            $outputPath = 'data/processed/clustering/customers_clustered';
+            $outputPath = $jobPath.'/customers_clustered';
 
             return [
                 'customer_clustering.py',
                 $outputPath,
                 [
                     'INPUT_CLEAN_PATH' => $inputPath,
-                    'OUTPUT_CUSTOMER_FEATURES_PATH' => 'data/processed/customer_features',
-                    'OUTPUT_KMEANS_EVAL_PATH' => 'data/processed/clustering/k_selection_metrics',
+                    'OUTPUT_CUSTOMER_FEATURES_PATH' => $jobPath.'/customer_features',
+                    'OUTPUT_KMEANS_EVAL_PATH' => $jobPath.'/k_selection_metrics',
                     'OUTPUT_CLUSTERED_PATH' => $outputPath,
                 ],
                 [
-                    'data/processed/customer_features',
-                    'data/processed/clustering/k_selection_metrics',
+                    $jobPath.'/customer_features',
+                    $jobPath.'/k_selection_metrics',
                     $outputPath,
                     $outputPath.'_summary',
                 ],
@@ -99,11 +109,11 @@ class RunSparkTask implements ShouldQueue
         }
 
         if ($this->analyticsJob->task_type === 'fpgrowth') {
-            $outputPath = 'data/processed/fpm/association_rules';
+            $outputPath = 	$jobPath.'/association_rules';
             $environment = [
                 'INPUT_CLEAN_PATH' => $inputPath,
                 'OUTPUT_FPGROWTH_RULES_PATH' => $outputPath,
-                'OUTPUT_FPGROWTH_FREQ_PATH' => 'data/processed/fpm/frequent_itemsets',
+                'OUTPUT_FPGROWTH_FREQ_PATH' => $jobPath.'/frequent_itemsets',
             ];
 
             foreach ([
@@ -122,11 +132,48 @@ class RunSparkTask implements ShouldQueue
                 $environment,
                 [
                     $outputPath,
-                    'data/processed/fpm/frequent_itemsets',
+                    $jobPath.'/frequent_itemsets',
+                ],
+            ];
+        }
+                if ($this->analyticsJob->task_type === 'regression') {
+            $outputPath = $jobPath.'/predictions';
+
+            return [
+                'customer_spend_regression.py',
+                $outputPath,
+                [
+                    'INPUT_CLEAN_PATH' => $inputPath,
+                    'OUTPUT_REGRESSION_METRICS_PATH' => $jobPath.'/metrics',
+                    'OUTPUT_REGRESSION_PREDICTIONS_PATH' => $outputPath,
+                ],
+                [
+                    $jobPath.'/metrics',
+                    $outputPath,
                 ],
             ];
         }
 
+                if ($this->analyticsJob->task_type === 'classification') {
+            $outputPath = $jobPath.'/predictions';
+
+            return [
+                'customer_return_classification.py',
+                $outputPath,
+                [
+                    'INPUT_CLEAN_PATH' => $inputPath,
+                    'OUTPUT_CLASSIFICATION_METRICS_PATH' => $jobPath.'/metrics',
+                    'OUTPUT_CLASSIFICATION_PREDICTIONS_PATH' => $outputPath,
+                    'OUTPUT_CLASSIFICATION_CONFUSION_PATH' => $jobPath.'/confusion_matrix',
+                ],
+                [
+                    $jobPath.'/metrics',
+                    $outputPath,
+                    $jobPath.'/confusion_matrix',
+                ],
+            ];
+        }
+        
         throw new \InvalidArgumentException('Unsupported analytics task type.');
     }
 

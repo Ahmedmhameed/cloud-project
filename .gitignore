@@ -3,3 +3,11 @@ online+retail+ii.zip
 .venv
 log.*
 /benchmarks/raw
+__pycache__/
+*.pyc
+*.save
+.env
+.venv*/
+node_modules/
+vendor/
+benchmarks/results/**/*.log
