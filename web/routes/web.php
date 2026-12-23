@@ -3,6 +3,7 @@
 use App\Http\Controllers\AnalyticsJobController;
 use App\Http\Controllers\DatasetController;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\BenchmarkController;
 
 Route::redirect('/', '/datasets');
 
@@ -25,3 +26,11 @@ Route::get('/analytics-jobs/{job}', [AnalyticsJobController::class, 'show'])
     AnalyticsJobController::class,
     'store'
 ])->name('datasets.analytics.store');
+
+Route::get('/benchmarks', [BenchmarkController::class, 'index'])
+    ->name('benchmarks.index');
+
+    Route::get(
+    '/analytics-jobs/{job}/download/{outputKey}',
+    [AnalyticsJobController::class, 'download']
+)->name('analytics-jobs.download');

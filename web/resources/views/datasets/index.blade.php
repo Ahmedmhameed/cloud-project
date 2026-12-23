@@ -249,6 +249,7 @@
             .stat { padding: 15px; }
         }
     </style>
+    <link rel="stylesheet" href="{{ asset('css/retail-ui.css') }}">
 </head>
 
 <body>
@@ -272,6 +273,18 @@
     <p class="subtitle">
         إدارة البيانات ومتابعة عمليات التحليل باستخدام Amazon S3 و Apache Spark.
     </p>
+    <a href="{{ route('benchmarks.index') }}"
+   style="
+       display: inline-block;
+       background: #14253d;
+       color: white;
+       padding: 12px 20px;
+       border-radius: 8px;
+       text-decoration: none;
+       margin: 15px 0;
+   ">
+    عرض اختبارات الأداء - Performance Benchmark
+</a>
 
     <section class="stats">
         <div class="stat">
@@ -344,7 +357,9 @@
         <h2>ملفات البيانات المرفوعة</h2>
 
         <div class="table-wrapper">
-            <table>
+            <div class="ra-table-wrapper">
+
+<table class="ra-datasets-table">
                 <thead>
                     <tr>
                         <th>#</th>
@@ -355,6 +370,15 @@
                         <th>تاريخ الرفع</th>
                         <th>الإجراءات</th>
                     </tr>
+                    <colgroup>
+    <col style="width: 5%">
+    <col style="width: 20%">
+    <col style="width: 10%">
+    <col style="width: 10%">
+    <col style="width: 12%">
+    <col style="width: 15%">
+    <col style="width: 28%">
+</colgroup>
                 </thead>
 
                 <tbody>
@@ -363,9 +387,17 @@
                             <td>{{ $dataset->id }}</td>
                             <td>{{ $dataset->original_name }}</td>
                             <td>{{ strtoupper($dataset->format) }}</td>
-                            <td>
-                                {{ number_format($dataset->size_bytes / 1048576, 2) }} MB
-                            </td>
+
+<td>
+    @if ($dataset->size_bytes >= 1048576)
+        {{ number_format($dataset->size_bytes / 1048576, 2) }} MiB
+    @elseif ($dataset->size_bytes >= 1024)
+        {{ number_format($dataset->size_bytes / 1024, 2) }} KiB
+    @else
+        {{ $dataset->size_bytes }} B
+    @endif
+</td>
+
                             <td>
                                 <span class="badge {{ $dataset->status }}">
                                     {{ $dataset->status }}
@@ -494,6 +526,7 @@
                     @endforelse
                 </tbody>
             </table>
+            </div>
         </div>
 
         @if($datasets->hasPages())
@@ -513,9 +546,13 @@
 
     <section class="card" id="jobs">
         <h2>آخر مهام التحليل</h2>
-
+<a class="card" href="{{ route('benchmarks.index') }}">
+    اختبارات الأداء
+</a>
         <div class="table-wrapper">
-            <table>
+            <div class="ra-table-wrapper">
+
+<table class="ra-datasets-table">
                 <thead>
                     <tr>
                         <th>Job ID</th>

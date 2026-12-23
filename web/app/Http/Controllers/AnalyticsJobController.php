@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+
 use App\Models\AnalyticsJob;
 use Illuminate\Support\Facades\Storage;
 use App\Jobs\RunSparkTask;
@@ -106,6 +107,7 @@ class AnalyticsJobController extends Controller
     $output['path'] = 'processed/jobs/'.$job->id.'/'.$output['path'];
 
     $table = $this->readOutputTable($output);
+$table['key'] = $output['key'];
 
             if (isset($table['rows']) && $output['key'] === 'metrics') {
                 $table['selectedRowIndex'] = $this->selectedKRow($table['originalHeaders'], $table['rows']);
@@ -136,7 +138,70 @@ class AnalyticsJobController extends Controller
             'isCompleted' => true,
         ]);
     }
+public function download(AnalyticsJob $job, string $outputKey)
+{
+    abort_unless(
+        $job->status === 'completed',
+        409,
+        'Analytics job is not completed.'
+    );
 
+    $outputs = self::OUTPUTS[$job->task_type] ?? [];
+
+    $output = collect($outputs)->firstWhere(
+        'key',
+        $outputKey
+    );
+
+    abort_if(
+        $output === null,
+        404,
+        'Unknown output type.'
+    );
+
+    $directory = 'processed/jobs/'
+        .$job->id.'/'
+        .$output['path'];
+
+    $disk = Storage::disk('s3');
+
+    abort_unless(
+        $disk->exists($directory.'/_SUCCESS'),
+        404,
+        'Spark output is incomplete.'
+    );
+
+    $files = array_values(array_filter(
+        $disk->files($directory),
+        static fn (string $file) =>
+            str_starts_with(basename($file), 'part-')
+            && str_ends_with($file, '.csv')
+    ));
+
+    abort_if(
+        count($files) === 0,
+        404,
+        'CSV output not found.'
+    );
+
+    abort_if(
+        count($files) > 1,
+        409,
+        'Multiple CSV parts found.'
+    );
+
+    $filename = 'job-'
+        .$job->id.'-'
+        .$outputKey.'.csv';
+
+    return $disk->download(
+        $files[0],
+        $filename,
+        [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]
+    );
+}
     private function readOutputTable(array $output): array
     {
         $disk = Storage::disk('s3');

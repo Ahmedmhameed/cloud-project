@@ -111,6 +111,7 @@
             font-size: 13px;
         }
     </style>
+    <link rel="stylesheet" href="{{ asset('css/retail-ui.css') }}">
 </head>
 
 <body>
