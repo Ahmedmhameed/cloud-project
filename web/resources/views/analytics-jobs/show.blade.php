@@ -23,6 +23,7 @@
         .cluster-name { color: #3e5548; font-weight: 600; }
         @media (max-width: 600px) { main { padding: 22px 14px; } }
     </style>
+    <link rel="stylesheet" href="{{ asset('css/retail-ui.css') }}">
 </head>
 <body>
 <main>
@@ -34,6 +35,7 @@
             <p class="error">{{ $job->error_message }}</p>
         @endif
     @else
+    @include('analytics-jobs.insights')
         @foreach ($tables as $table)
             <section>
                 <h2>{{ $table['title'] }}</h2>

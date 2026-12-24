@@ -1,0 +1,7 @@
+task,workers,cores,run,seconds,exit_code,status
+clustering,2,4,1,197.010,0,completed
+clustering,2,4,2,206.003,0,completed
+clustering,2,4,3,202.948,0,completed
+fpgrowth,2,4,1,76.743,0,completed
+fpgrowth,2,4,2,75.718,0,completed
+fpgrowth,2,4,3,78.659,0,completed

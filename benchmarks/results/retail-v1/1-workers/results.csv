@@ -1,0 +1,2 @@
+task,workers,cores,run,seconds,exit_code,status
+clustering,1,2,1,2.392,1,failed
